@@ -94,8 +94,20 @@ When `ENCRYPTION_KEY` is set, the backup archive is encrypted with AES-256-CBC u
 - On OSC the job schema (`eyevinn-gitea-backuper`) exposes `Operation, GiteaUrl, GiteaToken, S3Endpoint, S3Bucket, S3ObjectKey, S3AccessKey, S3SecretKey, S3Region, EncryptionKey` and not `RESTORE_OVERWRITE_EXISTING`, so the default (never overwrite) applies. To reset one repo to the snapshot, delete that repo in Gitea and run the restore, which recreates it.
 - Repository visibility is restored from the backup metadata (`private` in `repos/<owner>/<repo>.meta.json`). A repo without readable metadata is created private and a `WARN: no visibility metadata for <owner>/<repo>, creating it private` line is printed. Repos that already exist are not changed.
 - Users restored from backup are created with a random password and `must_change_password: true`.
-- The built-in `oscadmin` user is skipped during user restore.
+- The built-in `oscadmin` user is skipped during user restore only when the target already has it; otherwise it is created like any other user.
+- A backed-up email address without a dot after the `@` (or without an `@`), such as `oscadmin@localhost`, is replaced with `<username>@osaas.local`, because Gitea 1.25 refuses to create a user with it. A `WARN:` line names the user. This also applies to backups taken earlier.
+- When creating a user answers 422 or 409, the job asks the target whether the user exists (`GET /api/v1/admin/users/<name>/orgs`, which needs only the admin scope, not `read:user`). The user is skipped only if the answer is 200; otherwise it counts as a failed user create.
 - Org repositories are created under their original organisation; user repositories fall back to the `oscadmin` user if the owner org/user does not exist yet.
+
+## Failure text
+
+The OSC console shows the last `ERROR:` line of the restore job log, except the generic `ERROR: Restore finished with failures`, which is skipped when a more specific line exists. Every failure path therefore has to print one `ERROR:` line:
+
+- Failures with their own handler (user create, repo probe, repo create, mirror push) print a specific `ERROR:` line.
+- Any other failing command during `OPERATION=restore` (an `ERR` trap in `entrypoint.sh`) prints exactly one `ERROR: restore failed during <step>` line to stderr, where `<step>` is `configure S3`, `download`, `decrypt`, `extract`, `users` or `repositories`, and the job exits with that command's own status. The line never contains the failing command, since the push URL carries the Gitea token.
+- The trap prints nothing when an `ERROR:` line was already printed.
+
+A new failure path in `restore()` must print one `ERROR:` line through `restore_error`, or be covered by a `RESTORE_STEP`. `tests/restore-errors.test.sh` covers these paths.
 
 ## License
 
